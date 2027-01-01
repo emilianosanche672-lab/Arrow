@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BTC Arrow">
+<title>BTC Arrow</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#111}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0d10;--fg:#eee}}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font:18px system-ui,sans-serif;text-align:center}
+#arrow{font-size:180px;line-height:1.1}
+p{margin:8px 20px}
+</style>
+</head>
+<body>
+<p>BTC 15 min · practice only</p>
+<div id="arrow">…</div>
+<p id="call">Loading</p>
+<p id="score"></p>
+<p id="status"></p>
+<script>
+const C = "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=900";
+const K = "https://api.elections.kalshi.com/trade-api/v2/markets";
+const $ = id => document.getElementById(id);
+let log = [];
+try { log = JSON.parse(localStorage.getItem("log")) || []; } catch (e) {}
+
+const get = async u => {
+  const r = await fetch(u);
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+};
+
+async function tick() {
+  try {
+    const d = {};
+    (await get(C)).forEach(c => d[c[0]] = {open: c[3], close: c[4]});
+    const now = Math.floor(Date.now() / 1000);
+    const start = now - now % 900;
+
+    // Score old calls with Coinbase prices (Kalshi's result can differ)
+    log.forEach(x => {
+      if (!x.result && x.start < start && d[x.start] && now % 900 > 30)
+        x.result = (d[x.start].close >= d[x.start].open ? "UP" : "DOWN") === x.call ? "W" : "L";
+    });
+
+    const a = d[start - 3600], b = d[start - 900];
+    let cur = log.find(x => x.start === start);
+    if (!cur && a && b && now % 900 < 90) {
+      cur = {start, call: b.close >= a.open ? "UP" : "DOWN"};
+      log.push(cur);
+    }
+
+    $("arrow").textContent = cur ? (cur.call === "UP" ? "↑" : "↓") : "…";
+    $("arrow").style.color = cur && cur.call === "UP" ? "#0b9d63" : "#e5484d";
+    let text = cur ? cur.call : "Next call at the next :00, :15, :30 or :45";
+    if (cur) {
+      try {
+        const m = (await get(K + "?series_ticker=KXBTC15M&status=open")).markets
+          .sort((x, y) => x.close_time.localeCompare(y.close_time))[0];
+        const p = Number(m[cur.call === "UP" ? "yes_ask_dollars" : "no_ask_dollars"]);
+        text += " · Kalshi price now " + Math.round(p * 100) + "¢";
+      } catch (e) {
+        text += " · Kalshi price unavailable";
+      }
+    }
+    $("call").textContent = text;
+
+    const done = log.filter(x => x.result);
+    $("score").textContent = "Record: " + done.filter(x => x.result === "W").length + " wins of " + done.length;
+    $("status").textContent = "";
+    try { localStorage.setItem("log", JSON.stringify(log)); } catch (e) {}
+  } catch (e) {
+    $("arrow").textContent = "?";
+    $("status").textContent = "Can’t get prices. Retrying.";
+  }
+}
+tick();
+setInterval(tick, 15000);
+</script>
+</body>
+</html>
